@@ -1,0 +1,22 @@
+MEGA 7 — catch-up
+NOW: 19 Nov 2026. Version 1.0 is the glass build. Stefi compiled it and said it is ready. This is a separate product from Home Field Scope. The original Waveshare 7 inch sketch stays 3.69 and was not edited.
+
+  Sketch:
+    mega-7-inch-waveshare-plane-tracker\sketch\mega_7\mega_7.ino
+  Header next to it: iss_world.h
+  Compiled binary: sketch\mega_7\mega_7.ino.esp32s3.bin
+  GitHub: https://github.com/stefi01/mega-7-inch-waveshare-plane-tracker
+  CHECK reads ota/version_ws.txt. INSTALL reads ota/ws7.bin. Both say 1.0.
+  Screen: Waveshare ESP32-S3-Touch-LCD-7. 800x480. GT911 touch. CH422 lamp.
+  Clock stays 12500000. Bounce stays 800 * 10. Do not put 9000000, 16000000, or 800 * 30 on this glass. Do not copy the Freenove panel restart onto this board.
+
+  What 1.0 does
+  Planes, map, weather, storm, clock, sun, launches, night sky, and ISS. Ships are optional and start off. Green triangles, same rings as the planes. Up to 36, spread across the range so one marina does not take every slot.
+  Range is 10 to 250 NM, step 10, default 50. The number is the distance from the airport out to the outer ring, not the width of the circle.
+  Location is a 5-digit zip or a 4-letter airport code. No left/right airport arrows. CLEAR wipes the entry. APPLY FIELD saves, sets the local time zone, and restarts.
+  The lamp stays on for LOW, MED, and HIGH. LOW shades colors to 5/8. MED shades to 6/8. HIGH is full color. Do not PWM the CH422 lamp.
+  Map and list downloads read 1024 bytes, then pause. Zooming wider than the photo fills to the edge and asks for a new photo. Pinching in also asks for a new photo after the zoom settles, so 10 NM is not stuck on a wide picture.
+  The picture uses the same miles as the rings. Planes and ships both use that scale.
+
+  Do not change
+  JOIN WIFI layout. ISS draw. GFX cache calls. The original waveshare.ino.

@@ -1,0 +1,45 @@
+Mega 7 version 1.0
+Sketch folder: mega-7-inch-waveshare-plane-tracker\sketch\mega_7\mega_7.ino
+GitHub updates: https://github.com/stefi01/mega-7-inch-waveshare-plane-tracker
+Board settings are the same Waveshare 7 inch settings as the other tracker.
+
+Waveshare 7 inch — Arduino Tools settings
+
+Board: ESP32S3 Dev Module
+Port: the COM port in Device Manager. On this computer that is COM12.
+
+
+settings to change.
+Board: ESP32S3 Dev Module
+PSRAM: OPI PSRAM
+Flash Size: 16MB                               or 8mb if the cheaper waveshare board
+USB CDC On Boot: Enabled ESP32-8048S070C       or disabled for waveshare boards
+Partition Scheme: 16M Flash (3MB APP/9.9MB FATFS) or 8mb Partition Scheme: 8M with spiffs (3MB APP/1.5MB SPIFFS)
+
+
+to upload sketch to board.
+Slide the switch to UART1. That connects the chip to the UART socket. UART2 sends it to the screw terminal instead, so the upload gets no answer.
+The cable stays in the socket marked UART. Do not hold BOOT. COM12 shows up in that state.
+Select COM12. Click Upload. When it finishes, press RESET once.
+
+
+full settings but ones not listed above probably do not need changing 
+
+Upload Speed: 921600
+USB Mode: Hardware CDC and JTAG
+USB CDC On Boot: Disabled
+USB Firmware MSC On Boot: Disabled
+USB DFU On Boot: Disabled
+Upload Mode: UART0 / Hardware CDC
+CPU Frequency: 240MHz (WiFi)
+Flash Mode: QIO 80MHz
+Flash Size: 16MB (128Mb)
+Partition Scheme: 16M Flash (3MB APP/9.9MB FATFS)
+PSRAM: OPI PSRAM
+Core Debug Level: None
+Erase All Flash Before Sketch Upload: Disabled
+JTAG Adapter: Disabled
+Arduino Runs On: Core 1
+Events Run On: Core 1
+Zigbee Mode: Disabled
+

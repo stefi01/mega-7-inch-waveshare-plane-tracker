@@ -1,0 +1,24 @@
+MEGA 7 — libraries to install
+Arduino IDE Library Manager. Search the left name. Install that row. Do not use a different copy.
+
+  GFX Library for Arduino     Moon
+    Include: Arduino_GFX_Library.h
+    Arduino 1.8: the folder on disk must be named GFX_Library_for_Arduino.
+
+  ArduinoJson                 Benoit Blanchon
+    Include: ArduinoJson.h
+
+  TJpg_Decoder                Bodmer
+    Include: TJpg_Decoder.h
+
+These come with the esp32 board package. Do not install them from Library Manager.
+
+  WiFi.h
+  WiFiClientSecure.h
+  HTTPClient.h
+  HTTPUpdate.h
+  Preferences.h
+  Wire.h
+  esp_ota_ops.h
+
+Do not search Library Manager for ILI9341, ST7789, or WiFi. Pins are in the sketch. This board is RGB, not SPI.
