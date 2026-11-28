@@ -177,6 +177,7 @@ uint8_t factsTries = 0;
 uint32_t lastPlanesAt = 0;
 char planesErr[20] = "";
 uint32_t lastWx = 0;
+int sunDay = -1;
 uint32_t lastSweep = 0;
 uint32_t lastIssPos = 0;
 uint32_t lastIssTry = 0;
@@ -2624,6 +2625,21 @@ bool liveClock(time_t *out) {
   time_t now = time(nullptr);
   if (now < 1700000000) return false;
   if (out) *out = now;
+  return true;
+}
+
+bool wxDue() {
+  if ((uint32_t)(millis() - lastWx) >= 6UL * 3600UL * 1000UL) return true;
+  time_t now;
+  if (!liveClock(&now)) return false;
+  struct tm t;
+  localtime_r(&now, &t);
+  if (sunDay < 0) {
+    sunDay = t.tm_yday;
+    return false;
+  }
+  if (t.tm_yday == sunDay) return false;
+  sunDay = t.tm_yday;
   return true;
 }
 
@@ -5349,6 +5365,13 @@ void ch422Bit(int bit, bool on) {
   Wire.endTransmission();
 }
 
+void lcdResetPulse() {
+  ch422Bit(EXIO_LCD_RST, false);
+  delay(20);
+  ch422Bit(EXIO_LCD_RST, true);
+  delay(120);
+}
+
 void boardIoBegin() {
   Wire.begin(TOUCH_SDA, TOUCH_SCL);
   ch422Write(CH422_WR_SET, 0x01);
@@ -5362,10 +5385,8 @@ void boardIoBegin() {
   ch422Bit(EXIO_TP_RST, true);
   delay(50);
   pinMode(TOUCH_INT, INPUT);
-  ch422Bit(EXIO_LCD_RST, false);
-  delay(20);
-  ch422Bit(EXIO_LCD_RST, true);
-  delay(120);
+  lcdResetPulse();
+  lcdResetPulse();
 }
 
 void applyBl() {
@@ -6441,6 +6462,9 @@ void connectWifi() {
   loadPrefs();
   if (wifiSsid[0] == 0) {
     openWifi();
+    lcdResetPulse();
+    lcdResetPulse();
+    drawWifi();
     return;
   }
 
@@ -6455,6 +6479,8 @@ void connectWifi() {
   while (WiFi.status() != WL_CONNECTED && millis() - t0 < 15000) delay(50);
   wifiOk = wifiLinked();
   if (!wifiOk) {
+    lcdResetPulse();
+    lcdResetPulse();
     drawScope();
     return;
   }
@@ -6465,6 +6491,8 @@ void connectWifi() {
   lastMapTry = 0;
   lastWx = 0;
   lastLaunch = 0;
+  lcdResetPulse();
+  lcdResetPulse();
   drawScope();
   askNet(NET_WX);
   askNet(NET_PLANES);
@@ -6585,6 +6613,7 @@ void loop() {
   if (page == PG_WX && millis() - lastWx > 600000UL) askNet(NET_WX);
   if (wifiLinked() && clockNeedsWx() && millis() - lastWx > 8000UL) askNet(NET_WX);
   else if (page == PG_CLOCK && wifiLinked() && millis() - lastWx > 60000UL) askNet(NET_WX);
+  else if (wifiLinked() && wxDue()) askNet(NET_WX);
   if (page == PG_LAUNCH &&
       ((!launchOk && millis() - lastLaunchTry > 8000UL) ||
        (launchOk && millis() - lastLaunch > 60000UL)))
