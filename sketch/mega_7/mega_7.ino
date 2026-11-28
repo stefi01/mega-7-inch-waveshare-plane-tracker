@@ -177,6 +177,7 @@ uint8_t factsTries = 0;
 uint32_t lastPlanesAt = 0;
 char planesErr[20] = "";
 uint32_t lastWx = 0;
+int sunDay = -1;
 uint32_t lastSweep = 0;
 uint32_t lastIssPos = 0;
 uint32_t lastIssTry = 0;
@@ -536,7 +537,7 @@ void cols() {
 
 const int CX = 400, CY = 176, RR = 160;
 const int MAP_H = 352;
-const int SRC_W = 320, SRC_H = 176;
+const int SRC_W = PW, SRC_H = MAP_H;
 const int ISS_Y0 = 64;
 const int ISS_H = 200;
 const int ISS_SRC_W = 320;
@@ -995,7 +996,7 @@ bool httpGetBin(const char *url, uint8_t **out, int *outLen) {
     int code = http.GET();
     if (code == 200) {
       int hint = http.getSize();
-      const int CAP = 280000;
+      const int CAP = 520000;
       int cap = (hint > 400 && hint < CAP) ? hint : CAP;
       uint8_t *buf = (uint8_t *)psAlloc(cap);
       if (!buf) buf = (uint8_t *)malloc(cap);
@@ -1233,13 +1234,19 @@ void scaleMapUp() {
   mapShade = shadeNum();
 }
 
+int mapSpanNm() {
+  int span = rangeNm * (PW / 2) / RR + 35;
+  if (span < 1) span = 1;
+  return span;
+}
+
 void bbox(float &minLon, float &minLat, float &maxLon, float &maxLat) {
   float c = cosf(homeLat * 0.0174533f);
   if (c < 0.3f) c = 0.3f;
-  float nm = (float)rangeNm + 35.0f;
+  float nm = (float)mapSpanNm();
   float dLon = nm / (60.0f * c);
-  float aspect = (float)SRC_W / (float)SRC_H;
-  float dLat = dLon / aspect;
+  float aspect = (float)PW / (float)MAP_H;
+  float dLat = dLon * c / aspect;
   minLon = homeLon - dLon;
   maxLon = homeLon + dLon;
   minLat = homeLat - dLat;
@@ -1298,7 +1305,7 @@ bool fetchMap() {
     if (fetchJpegMap(url)) {
       mapOk = true;
       mapHaveStyle = mapStyle;
-      mapNm = rangeNm + 35;
+      mapNm = mapSpanNm();
       bakeMapLook();
       if (stormOn) paintStormOnMap();
       lastMap = millis();
@@ -2627,6 +2634,21 @@ bool liveClock(time_t *out) {
   return true;
 }
 
+bool wxDue() {
+  if ((uint32_t)(millis() - lastWx) >= 6UL * 3600UL * 1000UL) return true;
+  time_t now;
+  if (!liveClock(&now)) return false;
+  struct tm t;
+  localtime_r(&now, &t);
+  if (sunDay < 0) {
+    sunDay = t.tm_yday;
+    return false;
+  }
+  if (t.tm_yday == sunDay) return false;
+  sunDay = t.tm_yday;
+  return true;
+}
+
 const char *lookWord(int az) {
   static const char *d[] = {"N", "NE", "E", "SE", "S", "SW", "W", "NW"};
   int i = (az + 22) / 45;
@@ -3356,10 +3378,8 @@ static void prepMapScale() {
     mapSY = 256;
     return;
   }
-  float c = cosf(homeLat * 0.0174533f);
-  if (c < 0.3f) c = 0.3f;
   float nm = (float)mapNm;
-  float halfH = nm / (c * ((float)SRC_W / (float)SRC_H));
+  float halfH = nm * (float)MAP_H / (float)PW;
   float ring = (float)RR / (float)rr;
   float sX = ((float)PW * 0.5f) / (nm * ring);
   float sY = ((float)MAP_H * 0.5f) / (halfH * ring);
@@ -3374,8 +3394,7 @@ static void prepMapScale() {
 static int mapSrcCoord(int v, int origin, int scale, int limit) {
   int d = v - origin;
   int s = origin + (int)(((long)d * scale + (d < 0 ? -128 : 128)) / 256);
-  if (s < 0) s = 0;
-  if (s >= limit) s = limit - 1;
+  if (s < 0 || s >= limit) return -1;
   return s;
 }
 
@@ -3392,7 +3411,10 @@ void blitMap() {
   uint16_t row[PW];
   for (int y = 0; y < MAP_H; y++) {
     int sy = mapSrcCoord(y, CY, mapSY, MAP_H);
-    for (int x = 0; x < PW; x++) row[x] = mapFb[sy * PW + mapSrcCoord(x, CX, mapSX, PW)];
+    for (int x = 0; x < PW; x++) {
+      int sx = mapSrcCoord(x, CX, mapSX, PW);
+      row[x] = (sy < 0 || sx < 0) ? COL_BG : mapFb[sy * PW + sx];
+    }
     gfx->draw16bitRGBBitmap(0, y, row, PW, 1);
   }
 }
@@ -3422,7 +3444,10 @@ void restoreRect(int x, int y, int w, int h) {
   uint16_t line[PW];
   for (int yy = 0; yy < h; yy++) {
     int sy = mapSrcCoord(y + yy, CY, mapSY, MAP_H);
-    for (int xx = 0; xx < w; xx++) line[xx] = mapFb[sy * PW + mapSrcCoord(x + xx, CX, mapSX, PW)];
+    for (int xx = 0; xx < w; xx++) {
+      int sx = mapSrcCoord(x + xx, CX, mapSX, PW);
+      line[xx] = (sy < 0 || sx < 0) ? COL_BG : mapFb[sy * PW + sx];
+    }
     gfx->draw16bitRGBBitmap(x, y + yy, line, w, 1);
   }
 }
@@ -3638,8 +3663,11 @@ void mapPut(int x, int y) {
     prepMapScale();
     if (mapSX == 256 && mapSY == 256)
       c = mapFb[y * PW + x];
-    else
-      c = mapFb[mapSrcCoord(y, CY, mapSY, MAP_H) * PW + mapSrcCoord(x, CX, mapSX, PW)];
+    else {
+      int sy = mapSrcCoord(y, CY, mapSY, MAP_H);
+      int sx = mapSrcCoord(x, CX, mapSX, PW);
+      if (sy >= 0 && sx >= 0) c = mapFb[sy * PW + sx];
+    }
   }
   gfx->drawPixel(x, y, c);
 }
@@ -5349,6 +5377,13 @@ void ch422Bit(int bit, bool on) {
   Wire.endTransmission();
 }
 
+void lcdResetPulse() {
+  ch422Bit(EXIO_LCD_RST, false);
+  delay(20);
+  ch422Bit(EXIO_LCD_RST, true);
+  delay(120);
+}
+
 void boardIoBegin() {
   Wire.begin(TOUCH_SDA, TOUCH_SCL);
   ch422Write(CH422_WR_SET, 0x01);
@@ -5362,10 +5397,8 @@ void boardIoBegin() {
   ch422Bit(EXIO_TP_RST, true);
   delay(50);
   pinMode(TOUCH_INT, INPUT);
-  ch422Bit(EXIO_LCD_RST, false);
-  delay(20);
-  ch422Bit(EXIO_LCD_RST, true);
-  delay(120);
+  lcdResetPulse();
+  lcdResetPulse();
 }
 
 void applyBl() {
@@ -6441,6 +6474,9 @@ void connectWifi() {
   loadPrefs();
   if (wifiSsid[0] == 0) {
     openWifi();
+    lcdResetPulse();
+    lcdResetPulse();
+    drawWifi();
     return;
   }
 
@@ -6455,6 +6491,8 @@ void connectWifi() {
   while (WiFi.status() != WL_CONNECTED && millis() - t0 < 15000) delay(50);
   wifiOk = wifiLinked();
   if (!wifiOk) {
+    lcdResetPulse();
+    lcdResetPulse();
     drawScope();
     return;
   }
@@ -6465,6 +6503,8 @@ void connectWifi() {
   lastMapTry = 0;
   lastWx = 0;
   lastLaunch = 0;
+  lcdResetPulse();
+  lcdResetPulse();
   drawScope();
   askNet(NET_WX);
   askNet(NET_PLANES);
@@ -6554,7 +6594,7 @@ void loop() {
   if (zoomNeed && millis() - zoomNeed > 900UL) {
     zoomNeed = 0;
     lastFetch = millis();
-    if (mapOn && (mapNm <= 0 || mapNm != rangeNm + 35)) {
+    if (mapOn && (mapNm <= 0 || mapNm != mapSpanNm())) {
       lastMapTry = millis();
       askNet(NET_MAP);
     }
@@ -6585,6 +6625,7 @@ void loop() {
   if (page == PG_WX && millis() - lastWx > 600000UL) askNet(NET_WX);
   if (wifiLinked() && clockNeedsWx() && millis() - lastWx > 8000UL) askNet(NET_WX);
   else if (page == PG_CLOCK && wifiLinked() && millis() - lastWx > 60000UL) askNet(NET_WX);
+  else if (wifiLinked() && wxDue()) askNet(NET_WX);
   if (page == PG_LAUNCH &&
       ((!launchOk && millis() - lastLaunchTry > 8000UL) ||
        (launchOk && millis() - lastLaunch > 60000UL)))
