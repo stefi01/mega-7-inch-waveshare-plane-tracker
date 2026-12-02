@@ -1202,6 +1202,7 @@ bool jpgPlot(int16_t x, int16_t y, uint16_t w, uint16_t h, uint16_t *bitmap) {
       if (xx < 0 || xx >= SRC_W) continue;
       jpgSrc[yy * SRC_W + xx] = bitmap[j * w + i];
     }
+    if ((yy & 7) == 7) delay(1);
   }
   return 1;
 }
@@ -1230,6 +1231,7 @@ void scaleMapUp() {
       if (sx >= sw) sx = sw - 1;
       mapFb[y * PW + x] = shade565(jpgSrc[sy * SRC_W + sx]);
     }
+    if ((y & 7) == 7) delay(1);
   }
   mapShade = shadeNum();
 }
@@ -1256,7 +1258,10 @@ void bbox(float &minLon, float &minLat, float &maxLon, float &maxLat) {
 bool fetchJpegMap(const char *url) {
   if (!ensureJpgSrc() || !ensureMapFb()) return false;
   const uint16_t SENT = 0x0001;
-  for (int i = 0; i < SRC_W * SRC_H; i++) jpgSrc[i] = SENT;
+  for (int y = 0; y < SRC_H; y++) {
+    for (int x = 0; x < SRC_W; x++) jpgSrc[y * SRC_W + x] = SENT;
+    if ((y & 7) == 7) delay(1);
+  }
   uint8_t *buf = nullptr;
   int got = 0;
   if (!httpGetBin(url, &buf, &got)) return false;
@@ -1456,6 +1461,7 @@ bool blendStorm(const uint8_t *pix, int sw, int sh) {
       db += (sb - db) * a / 255;
       mapFb[y * PW + x] = (uint16_t)((dr << 11) | (dg << 5) | db);
     }
+    if ((y & 7) == 7) delay(1);
   }
   return stormOn;
 }
@@ -1517,7 +1523,10 @@ bool fetchIssMap() {
   if (!ensureJpgSrc() || !ensureIssFb()) return false;
   jpgSrcClean = false;
   const uint16_t SENT = 0x0001;
-  for (int i = 0; i < SRC_W * SRC_H; i++) jpgSrc[i] = SENT;
+  for (int y = 0; y < SRC_H; y++) {
+    for (int x = 0; x < SRC_W; x++) jpgSrc[y * SRC_W + x] = SENT;
+    if ((y & 7) == 7) delay(1);
+  }
   TJpgDec.setJpgScale(1);
   TJpgDec.setCallback(jpgPlot);
   TJpgDec.setSwapBytes(false);
@@ -1542,6 +1551,7 @@ bool fetchIssMap() {
       if (sx >= ISS_SRC_W) sx = ISS_SRC_W - 1;
       issFb[y * PW + x] = jpgSrc[sy * SRC_W + sx];
     }
+    if ((y & 7) == 7) delay(1);
   }
   issMapOk = true;
   return true;
@@ -3345,24 +3355,50 @@ uint16_t mapPix(uint16_t c) {
 
 void bakeMapLook() {
   if (!mapFb || dayMode || mapStyle) return;
-  for (int i = 0; i < PW * MAP_H; i++) mapFb[i] = mapPix(mapFb[i]);
+  for (int y = 0; y < MAP_H; y++) {
+    for (int x = 0; x < PW; x++) mapFb[y * PW + x] = mapPix(mapFb[y * PW + x]);
+    if ((y & 7) == 7) delay(1);
+  }
 }
 
 void reshadeMap() {
   if (!mapFb || !mapOk) return;
   int num = shadeNum();
   if (num == mapShade || mapShade < 1) return;
-  for (int i = 0; i < PW * MAP_H; i++) {
-    uint16_t c = mapFb[i];
-    int r = ((c >> 11) & 31) * num / mapShade;
-    int g = ((c >> 5) & 63) * num / mapShade;
-    int b = (c & 31) * num / mapShade;
-    if (r > 31) r = 31;
-    if (g > 63) g = 63;
-    if (b > 31) b = 31;
-    mapFb[i] = (uint16_t)((r << 11) | (g << 5) | b);
+  for (int y = 0; y < MAP_H; y++) {
+    for (int x = 0; x < PW; x++) {
+      uint16_t c = mapFb[y * PW + x];
+      int r = ((c >> 11) & 31) * num / mapShade;
+      int g = ((c >> 5) & 63) * num / mapShade;
+      int b = (c & 31) * num / mapShade;
+      if (r > 31) r = 31;
+      if (g > 63) g = 63;
+      if (b > 31) b = 31;
+      mapFb[y * PW + x] = (uint16_t)((r << 11) | (g << 5) | b);
+    }
+    if ((y & 7) == 7) delay(1);
   }
   mapShade = num;
+}
+
+void fillRows(int y0, int h, uint16_t color) {
+  for (int y = 0; y < h; y += 8) {
+    int n = h - y;
+    if (n > 8) n = 8;
+    gfx->fillRect(0, y0 + y, PW, n, color);
+    delay(1);
+  }
+}
+
+void fillPage(uint16_t color) { fillRows(0, PH, color); }
+
+void blitBand(int x, int y, uint16_t *src, int w, int h) {
+  for (int row = 0; row < h; row += 8) {
+    int n = h - row;
+    if (n > 8) n = 8;
+    gfx->draw16bitRGBBitmap(x, y + row, src + (size_t)row * w, w, n);
+    delay(1);
+  }
 }
 
 static int mapSX = 256, mapSY = 256;
@@ -3400,12 +3436,12 @@ static int mapSrcCoord(int v, int origin, int scale, int limit) {
 
 void blitMap() {
   if (!mapOn || !mapOk || !mapFb) {
-    gfx->fillRect(0, 0, PW, MAP_H, COL_BG);
+    fillRows(0, MAP_H, COL_BG);
     return;
   }
   prepMapScale();
   if (mapSX == 256 && mapSY == 256) {
-    gfx->draw16bitRGBBitmap(0, 0, mapFb, PW, MAP_H);
+    blitBand(0, 0, mapFb, PW, MAP_H);
     return;
   }
   uint16_t row[PW];
@@ -3416,6 +3452,7 @@ void blitMap() {
       row[x] = (sy < 0 || sx < 0) ? COL_BG : mapFb[sy * PW + sx];
     }
     gfx->draw16bitRGBBitmap(0, y, row, PW, 1);
+    if ((y & 7) == 7) delay(1);
   }
 }
 
@@ -3437,8 +3474,10 @@ void restoreRect(int x, int y, int w, int h) {
   }
   prepMapScale();
   if (mapSX == 256 && mapSY == 256) {
-    for (int row = 0; row < h; row++)
+    for (int row = 0; row < h; row++) {
       gfx->draw16bitRGBBitmap(x, y + row, &mapFb[(y + row) * PW + x], w, 1);
+      if ((row & 7) == 7) delay(1);
+    }
     return;
   }
   uint16_t line[PW];
@@ -3449,6 +3488,7 @@ void restoreRect(int x, int y, int w, int h) {
       line[xx] = (sy < 0 || sx < 0) ? COL_BG : mapFb[sy * PW + sx];
     }
     gfx->draw16bitRGBBitmap(x, y + yy, line, w, 1);
+    if ((yy & 7) == 7) delay(1);
   }
 }
 
@@ -4363,7 +4403,7 @@ void drawBackHome() {
 
 void drawList() {
   page = PG_LIST;
-  gfx->fillScreen(COL_BG);
+  fillPage(COL_BG);
   drawBackHome();
   gfx->setTextColor(COL_HOT, COL_BG);
   gfx->setTextSize(3);
@@ -4599,7 +4639,7 @@ const char *placeName(const char *icao, const char *city) {
 
 void drawDetail() {
   page = PG_DETAIL;
-  gfx->fillScreen(COL_BG);
+  fillPage(COL_BG);
   drawBackHome();
   if (selected < 0 || selected >= nPlanes) {
     gfx->setTextColor(COL_HOT, COL_BG);
@@ -4665,7 +4705,7 @@ void drawDetail() {
 
 void drawSoon(int pg, const char *title, const char *msg) {
   page = pg;
-  gfx->fillScreen(COL_BG);
+  fillPage(COL_BG);
   drawBackHome();
   chip(652, 8, 140, 36, "HOME", true);
   gfx->setTextColor(COL_HOT, COL_BG);
@@ -4679,9 +4719,9 @@ void drawSoon(int pg, const char *title, const char *msg) {
 void drawWeather() {
   page = PG_WX;
   if (mapOk && mapFb)
-    gfx->draw16bitRGBBitmap(0, 0, mapFb, PW, MAP_H);
+    blitBand(0, 0, mapFb, PW, MAP_H);
   else
-    gfx->fillRect(0, 0, PW, MAP_H, RGB565(18, 28, 40));
+    fillRows(0, MAP_H, RGB565(18, 28, 40));
   compassPill(CX, 16, "N");
   compassPill(CX, MAP_H - 28, "S");
   compassPill(24, CY - 8, "W");
@@ -4718,7 +4758,7 @@ void drawWeather() {
 
 void drawField() {
   page = PG_FIELD;
-  gfx->fillScreen(COL_FIELD);
+  fillPage(COL_FIELD);
   drawBackHome();
   chip(652, 8, 140, 36, "HOME", true);
   gfx->setTextColor(COL_AMB, COL_FIELD);
@@ -4810,7 +4850,7 @@ void drawSkyTile(int x, int y, int w, int h, const char *a, const char *b) {
 
 void drawSky() {
   page = PG_SKY;
-  gfx->fillScreen(COL_BG);
+  fillPage(COL_BG);
   drawBackHome();
   chip(652, 8, 140, 36, "HOME", true);
   gfx->setTextColor(COL_HOT, COL_BG);
@@ -4898,7 +4938,7 @@ void drawWxIcon(int cx, int cy, int code, bool night) {
 
 void drawClock() {
   page = PG_CLOCK;
-  gfx->fillScreen(COL_BG);
+  fillPage(COL_BG);
   drawBackHome();
   chip(652, 8, 140, 36, "HOME", true);
   gfx->setTextColor(COL_HOT, COL_BG);
@@ -5002,7 +5042,7 @@ void drawUsaCard(int y, const Launch &L) {
 
 void drawLaunch() {
   page = PG_LAUNCH;
-  gfx->fillScreen(COL_BG);
+  fillPage(COL_BG);
   drawBackHome();
   chip(652, 8, 140, 36, "HOME", true);
   gfx->setTextColor(COL_HOT, COL_BG);
@@ -5029,7 +5069,7 @@ void drawLaunch() {
 
 void drawNight() {
   page = PG_NIGHT;
-  gfx->fillScreen(COL_BG);
+  fillPage(COL_BG);
   drawBackHome();
   chip(652, 8, 140, 36, "HOME", true);
   gfx->setTextColor(COL_HOT, COL_BG);
@@ -5186,7 +5226,7 @@ void blitIssSunNight() {
     }
     if ((y & 31) == 31) delay(0);
   }
-  gfx->draw16bitRGBBitmap(0, ISS_Y0, issShade, PW, ISS_H);
+  blitBand(0, ISS_Y0, issShade, PW, ISS_H);
 }
 
 void drawIssSun() {
@@ -5214,7 +5254,7 @@ void drawCoast(const int16_t *p, uint16_t edge) {
 
 void drawEarth() {
   if (issMapOk && issFb) {
-    gfx->draw16bitRGBBitmap(0, ISS_Y0, issFb, PW, ISS_H);
+    blitBand(0, ISS_Y0, issFb, PW, ISS_H);
     return;
   }
   gfx->fillRect(0, ISS_Y0, PW, ISS_H, RGB565(12, 38, 72));
@@ -5236,7 +5276,7 @@ void drawEarth() {
 
 void drawIss() {
   page = PG_ISS;
-  gfx->fillScreen(COL_BG);
+  fillPage(COL_BG);
   chip(8, 8, 140, 36, "< BACK", false);
   time_t clockNow = 0;
   bool clockOk = liveClock(&clockNow);
@@ -5437,7 +5477,7 @@ void tapSetTabs(int x, int y) {
 
 void drawAbout() {
   page = PG_ABOUT;
-  gfx->fillScreen(COL_BG);
+  fillPage(COL_BG);
   drawBackHome();
   drawSetTabs();
   gfx->setTextColor(COL_HOT, COL_BG);
@@ -5477,7 +5517,7 @@ void tapAbout(int x, int y) {
 
 void drawSettings() {
   page = PG_SETTINGS;
-  gfx->fillScreen(COL_BG);
+  fillPage(COL_BG);
   drawBackHome();
   drawSetTabs();
   char line[48];
@@ -5702,7 +5742,7 @@ void tapSettings(int x, int y) {
       tzSaved[0] = 0;
       applyHomeTz();
       savePrefs();
-      gfx->fillScreen(COL_BG);
+      fillPage(COL_BG);
       gfx->setTextColor(COL_HOT, COL_BG);
       gfx->setTextSize(2);
       centre("saved", CX, 180);
@@ -5715,7 +5755,7 @@ void tapSettings(int x, int y) {
 }
 
 void drawGeoPad() {
-  gfx->fillScreen(COL_BG);
+  fillPage(COL_BG);
   chip(8, 8, 140, 36, "< BACK", false);
   chip(652, 8, 140, 36, "HOME", true);
   gfx->setTextColor(COL_HOT, COL_BG);
@@ -5984,7 +6024,7 @@ bool hitRow(int x, int y, const char *s, int y0) {
 void drawWifi() {
   /* JOIN WIFI PAGE COMPLETE — do not alter this layout or these chips. */
   page = PG_WIFI;
-  gfx->fillScreen(COL_BG);
+  fillPage(COL_BG);
   chip(8, 8, 140, 36, "< BACK", false);
   gfx->setTextColor(COL_HOT, COL_BG);
   gfx->setTextSize(2);
@@ -6081,7 +6121,7 @@ void applyWifiSave() {
     drawWifi();
     return;
   }
-  gfx->fillScreen(COL_BG);
+  fillPage(COL_BG);
   gfx->setTextColor(COL_HOT, COL_BG);
   gfx->setTextSize(2);
   centre("saved", CX, 160);
@@ -6149,13 +6189,15 @@ void goHome() {
   geoEdit = 0;
   nHist = 0;
   if (wifiSsid[0] && !wifiLinked()) {
-    gfx->fillScreen(COL_BG);
+    fillPage(COL_BG);
     statusLine("linking");
     WiFi.mode(WIFI_STA);
     WiFi.begin(wifiSsid, wifiPass);
     uint32_t t0 = millis();
     while (WiFi.status() != WL_CONNECTED && millis() - t0 < 15000) delay(50);
     wifiOk = wifiLinked();
+    lcdResetPulse();
+    lcdResetPulse();
   }
   wifiOk = wifiLinked();
   drawScope();
@@ -6206,10 +6248,7 @@ bool bumpZoom(int dir) {
   rangeNm = n;
   saveRange();
   requestZoomRefresh();
-  if (page == PG_SCOPE) {
-    drawZoomBar();
-    drawScope();
-  }
+  if (page == PG_SCOPE) drawZoomBar();
   return true;
 }
 
@@ -6480,7 +6519,7 @@ void connectWifi() {
     return;
   }
 
-  gfx->fillScreen(COL_BG);
+  fillPage(COL_BG);
   statusLine("linking");
 #if CONFIG_LWIP_IPV6
   WiFi.enableIPv6(false);
@@ -6571,7 +6610,6 @@ void loop() {
         if (onStorm) stormHeld = true;
         lastTouch = millis();
         onTap(xs[0], ys[0]);
-        if (rgbBus) rgbBus->restartPanel();
       }
     }
   }
