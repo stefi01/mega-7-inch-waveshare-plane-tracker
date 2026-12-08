@@ -6599,17 +6599,27 @@ void loop() {
     }
   } else {
     pinchDist = 0;
-    if (nTouch == 0) stormHeld = false;
-    else if (nTouch == 1) {
+    static bool wifiKeyDown = false;
+    static bool geoKeyDown = false;
+    if (nTouch == 0) {
+      stormHeld = false;
+      wifiKeyDown = false;
+      geoKeyDown = false;
+    } else if (nTouch == 1) {
       bool onStorm = page == PG_SETTINGS && setPane == 0 && hit(xs[0], ys[0], 24, 384, 264, 420);
+      bool wifiKey = page == PG_WIFI && ys[0] >= 200 && ys[0] < 436;
+      bool geoKey = geoEdit && ys[0] >= 188 && ys[0] < 460;
       uint32_t wait = (page == PG_WIFI || page == PG_SKY || page == PG_CLOCK || page == PG_LAUNCH ||
                        page == PG_NIGHT || page == PG_ISS)
                           ? 110UL
                           : 180UL;
-      if (!(onStorm && stormHeld) && millis() - lastTouch > wait) {
+      if (!(wifiKey && wifiKeyDown) && !(geoKey && geoKeyDown) && !(onStorm && stormHeld) &&
+          millis() - lastTouch > wait) {
         if (onStorm) stormHeld = true;
         lastTouch = millis();
         onTap(xs[0], ys[0]);
+        if (wifiKey) wifiKeyDown = true;
+        if (geoKey) geoKeyDown = true;
       }
     }
   }
