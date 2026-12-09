@@ -106,6 +106,7 @@ char homeIcao[8] = "KFAT";
 int rangeNm = 50;
 bool mapOn = true;
 bool mapOk = false;
+bool mapFresh = false;
 int mapStyle = 1;
 bool dayMode = false;
 bool cloudsOn = false;
@@ -946,7 +947,8 @@ bool httpGet(const char *url, String &out, uint16_t timeout = 7000) {
     int code = http.GET();
     if (code == 200) {
       const int CAP = 48000;
-      char *buf = (char *)malloc(CAP);
+      char *buf = (char *)heap_caps_malloc(CAP, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+      if (!buf) buf = (char *)malloc(CAP);
       if (buf) {
         int got = 0;
         WiFiClient *s = http.getStreamPtr();
@@ -1309,6 +1311,7 @@ bool fetchMap() {
              trySvc[k], minLon, minLat, maxLon, maxLat, mapSrcW, mapSrcH);
     if (fetchJpegMap(url)) {
       mapOk = true;
+      mapFresh = true;
       mapHaveStyle = mapStyle;
       mapNm = mapSpanNm();
       bakeMapLook();
@@ -1509,6 +1512,7 @@ void fetchStorm() {
   scaleMapUp();
   bakeMapLook();
   paintStormOnMap();
+  mapFresh = true;
 }
 
 bool ensureIssFb() {
@@ -2303,6 +2307,44 @@ void copyQuoted(const char *v, char *dst, int n) {
   dst[i] = 0;
 }
 
+void takeOnePlane(const char *hex, const char *lim, int nKeep, int &nBuild) {
+  const char *v = nullptr;
+  if (!jsonFind(hex, lim, "\"lat\":", &v) || *v == '"') return;
+  float lat = atof(v);
+  if (!jsonFind(hex, lim, "\"lon\":", &v)) return;
+  float lon = atof(v);
+  Plane pl;
+  memset(&pl, 0, sizeof(pl));
+  pl.lat = lat;
+  pl.lon = lon;
+  if (jsonFind(hex, lim, "\"alt_baro\":", &v)) {
+    if (*v == '"') pl.alt = 0;
+    else {
+      pl.alt = (int)atof(v);
+      if (pl.alt > 60000) pl.alt = 0;
+    }
+  }
+  if (jsonFind(hex, lim, "\"gs\":", &v)) pl.gs = (int)atof(v);
+  if (jsonFind(hex, lim, "\"track\":", &v)) pl.hdg = (int)atof(v);
+  if (jsonFind(hex, lim, "\"baro_rate\":", &v)) pl.vs = (int)atof(v);
+  char flight[12] = "", reg[12] = "";
+  if (jsonFind(hex, lim, "\"hex\":", &v)) copyQuoted(v, pl.hex, sizeof(pl.hex));
+  if (jsonFind(hex, lim, "\"flight\":", &v)) copyQuoted(v, flight, sizeof(flight));
+  if (jsonFind(hex, lim, "\"r\":", &v)) copyQuoted(v, reg, sizeof(reg));
+  if (jsonFind(hex, lim, "\"t\":", &v)) copyQuoted(v, pl.type, sizeof(pl.type));
+  if (jsonFind(hex, lim, "\"squawk\":", &v)) {
+    if (*v == '"') pl.squawk = atoi(v + 1);
+    else pl.squawk = atoi(v);
+  }
+  copyCall(pl.call, sizeof(pl.call), flight, reg);
+  strlcpy(pl.reg, reg, sizeof(pl.reg));
+  applyKeep(pl, keepStore, nKeep);
+  applyFactHold(pl);
+  fillTypeFacts(pl);
+  stashFacts(pl);
+  considerPlane(pl, nBuild);
+}
+
 bool parsePlanesRaw(char *buf, int n) {
   if (!buf || n < 8) return false;
   if (!strstr(buf, "\"ac\"")) return false;
@@ -2317,47 +2359,7 @@ bool parsePlanesRaw(char *buf, int n) {
     char *next = strstr(hex + 6, "\"hex\":");
     char *lim = (next && next < hex + 2400) ? next : hex + 2400;
     if (lim > end) lim = end;
-    const char *v = nullptr;
-    if (!jsonFind(hex, lim, "\"lat\":", &v) || *v == '"') {
-      p = hex + 6;
-      continue;
-    }
-    float lat = atof(v);
-    if (!jsonFind(hex, lim, "\"lon\":", &v)) {
-      p = hex + 6;
-      continue;
-    }
-    float lon = atof(v);
-    Plane pl;
-    memset(&pl, 0, sizeof(pl));
-    pl.lat = lat;
-    pl.lon = lon;
-    if (jsonFind(hex, lim, "\"alt_baro\":", &v)) {
-      if (*v == '"') pl.alt = 0;
-      else {
-        pl.alt = (int)atof(v);
-        if (pl.alt > 60000) pl.alt = 0;
-      }
-    }
-    if (jsonFind(hex, lim, "\"gs\":", &v)) pl.gs = (int)atof(v);
-    if (jsonFind(hex, lim, "\"track\":", &v)) pl.hdg = (int)atof(v);
-    if (jsonFind(hex, lim, "\"baro_rate\":", &v)) pl.vs = (int)atof(v);
-    char flight[12] = "", reg[12] = "";
-    if (jsonFind(hex, lim, "\"hex\":", &v)) copyQuoted(v, pl.hex, sizeof(pl.hex));
-    if (jsonFind(hex, lim, "\"flight\":", &v)) copyQuoted(v, flight, sizeof(flight));
-    if (jsonFind(hex, lim, "\"r\":", &v)) copyQuoted(v, reg, sizeof(reg));
-    if (jsonFind(hex, lim, "\"t\":", &v)) copyQuoted(v, pl.type, sizeof(pl.type));
-    if (jsonFind(hex, lim, "\"squawk\":", &v)) {
-      if (*v == '"') pl.squawk = atoi(v + 1);
-      else pl.squawk = atoi(v);
-    }
-    copyCall(pl.call, sizeof(pl.call), flight, reg);
-    strlcpy(pl.reg, reg, sizeof(pl.reg));
-    applyKeep(pl, keepStore, nKeep);
-    applyFactHold(pl);
-    fillTypeFacts(pl);
-    stashFacts(pl);
-    considerPlane(pl, nBuild);
+    takeOnePlane(hex, lim, nKeep, nBuild);
     p = hex + 6;
   }
   commitPlanes(nBuild);
@@ -2385,50 +2387,84 @@ bool fetchPlanesUrl(const char *fmt) {
     httpUnlock();
     return false;
   }
-  const int CAP = 380000;
-  char *buf = (char *)psAlloc(CAP);
-  if (!buf) buf = (char *)malloc(CAP);
-  if (!buf) {
-    strlcpy(planesErr, "NO MEM", sizeof(planesErr));
-    http.end();
-    c.stop();
-    httpUnlock();
-    return false;
-  }
-  WiFiClient &stream = http.getStream();
+  static char win[5120];
+  int fill = 0;
   int got = 0;
+  bool saw = false;
+  int nKeep = snapshotKeep();
+  rememberSel();
+  int nBuild = 0;
+  WiFiClient &stream = http.getStream();
   int expect = http.getSize();
   uint32_t t0 = millis();
-  while (got < CAP - 1 && millis() - t0 < 12000) {
-    if (expect > 0 && got >= expect) break;
+  while (millis() - t0 < 12000) {
+    if (expect > 0 && got >= expect && stream.available() == 0) break;
     int n = stream.available();
     if (n > 0) {
       if (n > 1024) n = 1024;
-      if (got + n > CAP - 1) n = CAP - 1 - got;
-      int r = stream.readBytes(buf + got, (size_t)n);
-      if (r <= 0) break;
-      got += r;
+      if (fill > (int)sizeof(win) - 1200) {
+        char *hex = strstr(win, "\"hex\":");
+        if (hex && (int)((win + fill) - hex) >= 2400) {
+          takeOnePlane(hex, hex + 2400, nKeep, nBuild);
+          saw = true;
+          int drop = (int)((hex + 2400) - win);
+          if (drop > 0 && drop < fill) {
+            memmove(win, hex + 2400, fill - drop);
+            fill -= drop;
+          } else
+            fill = 0;
+        } else if (!hex && fill > 64) {
+          memmove(win, win + fill - 16, 16);
+          fill = 16;
+        }
+      }
+      if (fill + n > (int)sizeof(win) - 1) n = (int)sizeof(win) - 1 - fill;
+      if (n > 0) {
+        int r = stream.readBytes(win + fill, (size_t)n);
+        if (r <= 0) break;
+        fill += r;
+        got += r;
+        win[fill] = 0;
+        if (strstr(win, "\"ac\"") || strstr(win, "\"hex\":")) saw = true;
+      }
+      for (;;) {
+        char *hex = strstr(win, "\"hex\":");
+        if (!hex) break;
+        char *next = strstr(hex + 6, "\"hex\":");
+        if (!next) break;
+        takeOnePlane(hex, next, nKeep, nBuild);
+        saw = true;
+        int used = (int)(next - win);
+        memmove(win, next, fill - used);
+        fill -= used;
+        win[fill] = 0;
+      }
       delay(3);
       continue;
     }
     if (!http.connected()) break;
     delay(2);
   }
-  buf[got] = 0;
+  if (fill > 6) {
+    win[fill] = 0;
+    char *hex = strstr(win, "\"hex\":");
+    if (hex) {
+      char *lim = hex + 2400;
+      if (lim > win + fill) lim = win + fill;
+      takeOnePlane(hex, lim, nKeep, nBuild);
+      saw = true;
+    }
+  }
   http.end();
   c.stop();
   httpUnlock();
-  if (got < 8) {
-    free(buf);
+  if (!saw) {
     strlcpy(planesErr, "EMPTY", sizeof(planesErr));
     return false;
   }
-  bool ok = parsePlanesRaw(buf, got);
-  free(buf);
-  if (!ok) {
-    strlcpy(planesErr, "JSON", sizeof(planesErr));
-    return false;
-  }
+  commitPlanes(nBuild);
+  restoreSel();
+  lastPlanesAt = millis();
   planesErr[0] = 0;
   return true;
 }
@@ -2579,7 +2615,8 @@ void fetchMetar() {
   if (!wifiLinked()) return;
   bool filling = clockNeedsWx();
   char url[420];
-  char *body = (char *)malloc(8000);
+  char *body = (char *)heap_caps_malloc(8000, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  if (!body) body = (char *)malloc(8000);
   if (!body) {
     lastWx = millis();
     return;
@@ -3990,6 +4027,8 @@ void askOta(uint8_t kind) {
 }
 
 void askNet(int job) {
+  bool quiet = page == PG_WIFI || (page == PG_SETTINGS && setPane == 1);
+  if (quiet && job != NET_ZIP && job != NET_CODE && job != NET_OTA) return;
   if (netBusy || netJob) {
     if (job == NET_OTA) netPend = NET_OTA;
     else if (job == NET_FACTS && netPend != NET_OTA) netPend = NET_FACTS;
@@ -4357,6 +4396,11 @@ void takeNetResult() {
          planes[selected].routeOk))
       drawDetail();
   } else if ((j == NET_MAP || j == NET_STORM) && page == PG_SCOPE) {
+    if (mapFresh) {
+      mapFresh = false;
+      lcdResetPulse();
+      lcdResetPulse();
+    }
     drawScope();
   } else if (j == NET_ISS_MAP && page == PG_ISS) {
     drawIss();
@@ -6073,6 +6117,25 @@ void drawWifi() {
   chip(540, 436, 252, 36, "FACTORY", false);
 }
 
+void drawWifiScanRow() {
+  gfx->fillRect(0, 48, PW, 44, COL_BG);
+  chip(660, 8, 132, 36, "SCAN", wifiScanBusy);
+  chip(8, 52, 56, 36, "<", false);
+  chip(736, 52, 56, 36, ">", false);
+  for (int i = 0; i < 2; i++) {
+    int idx = wifiScanTop + i;
+    if (idx >= nWifiScan) break;
+    char shown[18];
+    strlcpy(shown, wifiScan[idx], sizeof(shown));
+    chip(72 + i * 328, 52, 320, 36, shown, !strcmp(wifiScan[idx], wifiSsid));
+  }
+  if (wifiMsg[0] && nWifiScan == 0) {
+    gfx->setTextColor(COL_YEL, COL_BG);
+    gfx->setTextSize(2);
+    centre(wifiMsg, CX, 56);
+  }
+}
+
 void startWifiScan() {
   nWifiScan = 0;
   wifiScanTop = 0;
@@ -6103,7 +6166,7 @@ void pollWifiScan() {
     wifiMsg[0] = 0;
   else
     strlcpy(wifiMsg, "none found  type name", sizeof(wifiMsg));
-  if (page == PG_WIFI) drawWifi();
+  if (page == PG_WIFI) drawWifiScanRow();
 }
 
 void applyWifiSave() {
@@ -6545,6 +6608,9 @@ void connectWifi() {
   lcdResetPulse();
   lcdResetPulse();
   drawScope();
+  lcdResetPulse();
+  lcdResetPulse();
+  drawScope();
   askNet(NET_WX);
   askNet(NET_PLANES);
   lastTz = millis();
@@ -6608,17 +6674,19 @@ void loop() {
     } else if (nTouch == 1) {
       bool onStorm = page == PG_SETTINGS && setPane == 0 && hit(xs[0], ys[0], 24, 384, 264, 420);
       bool wifiKey = page == PG_WIFI && ys[0] >= 200 && ys[0] < 436;
+      bool wifiArrow = page == PG_WIFI && ys[0] >= 52 && ys[0] < 88 &&
+                       ((xs[0] >= 8 && xs[0] <= 64) || (xs[0] >= 736 && xs[0] <= 792));
       bool geoKey = geoEdit && ys[0] >= 188 && ys[0] < 460;
       uint32_t wait = (page == PG_WIFI || page == PG_SKY || page == PG_CLOCK || page == PG_LAUNCH ||
                        page == PG_NIGHT || page == PG_ISS)
                           ? 110UL
                           : 180UL;
-      if (!(wifiKey && wifiKeyDown) && !(geoKey && geoKeyDown) && !(onStorm && stormHeld) &&
+      if (!((wifiKey || wifiArrow) && wifiKeyDown) && !(geoKey && geoKeyDown) && !(onStorm && stormHeld) &&
           millis() - lastTouch > wait) {
         if (onStorm) stormHeld = true;
         lastTouch = millis();
         onTap(xs[0], ys[0]);
-        if (wifiKey) wifiKeyDown = true;
+        if (wifiKey || wifiArrow) wifiKeyDown = true;
         if (geoKey) geoKeyDown = true;
       }
     }
